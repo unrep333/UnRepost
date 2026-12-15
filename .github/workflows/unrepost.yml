@@ -1,0 +1,55 @@
+name: UnRepost 3.1.0
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager "platforms;android-34" "build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Unpack project
+        run: |
+          test -f UnRepost-src.zip
+          unzip -q -o UnRepost-src.zip
+          test -f app/src/main/kotlin/app/unrepost/MainActivity.kt
+      - name: Build APK
+        run: |
+          set -o pipefail
+          mkdir -p dist
+          gradle --no-daemon clean assembleRelease --console=plain 2>&1 | tee build.log
+          code=${PIPESTATUS[0]}
+          if [ "$code" -ne 0 ]; then
+            { echo "## Ошибки сборки"; echo '```'; grep -E '^e: |What went wrong|^> ' build.log | head -40; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            exit "$code"
+          fi
+          cp app/build/outputs/apk/release/app-release.apk dist/unrepost.apk
+          sha256sum dist/unrepost.apk | tee dist/SHA256SUMS.txt
+      - name: Verify APK
+        run: |
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          "$BT/apksigner" verify --print-certs dist/unrepost.apk
+          "$BT/aapt" dump badging dist/unrepost.apk | grep -F "package: name='app.unrepost'"
+          "$BT/zipalign" -c 4 dist/unrepost.apk || echo "zipalign: warning only"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unrepost-apk
+          path: dist/unrepost.apk
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: unrepost-3.1.0-${{ github.run_number }}
+          name: UnRepost 3.1.0 — build ${{ github.run_number }}
+          files: |
+            dist/unrepost.apk
+            dist/SHA256SUMS.txt
+          fail_on_unmatched_files: true
